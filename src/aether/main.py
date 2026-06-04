@@ -39,7 +39,7 @@ def main():
     Path(settings.data_dir + "/audio").mkdir(parents=True, exist_ok=True)
 
     llm = create_llm_client()
-    tools = create_tool_library()
+    tools = create_tool_library(llm)
     memory = MemoryStore()
     agent = Agent(llm, tools, memory)
 

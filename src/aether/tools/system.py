@@ -42,6 +42,9 @@ async def clipboard_set(text: str) -> str:
 async def shell_run(command: str) -> str:
     if settings.permission_mode == "read-only":
         return "Shell execution disabled in read-only mode"
+    for blocked in settings.blocked_commands:
+        if blocked.lower() in command.lower():
+            return f"Command blocked: '{blocked}' matches a blocked command pattern"
     try:
         result = subprocess.run(
             command, shell=True, capture_output=True, text=True, timeout=30

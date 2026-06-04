@@ -65,6 +65,21 @@ async def keyboard_type(text: str) -> str:
             return f"Keyboard type failed: {e}"
 
 
+async def keyboard_press(key: str) -> str:
+    if settings.permission_mode == "read-only":
+        return "Keyboard input disabled in read-only mode"
+    try:
+        subprocess.run(["ydotool", "key", key], capture_output=True, timeout=5)
+        return f"Pressed key: {key}"
+    except Exception:
+        try:
+            import pyautogui
+            pyautogui.press(key)
+            return f"Pressed key: {key}"
+        except Exception as e:
+            return f"Keyboard press failed: {e}"
+
+
 async def keyboard_hotkey(keys: list[str]) -> str:
     if settings.permission_mode == "read-only":
         return "Hotkey disabled in read-only mode"

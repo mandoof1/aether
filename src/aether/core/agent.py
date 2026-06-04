@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 from aether.llm.client import LLMClient
 from aether.core.tools import ToolLibrary
 from aether.core.context import build_context
@@ -25,20 +25,40 @@ class Agent:
         on_thought: Callable[[str], None] | None = None,
         on_reasoning: Callable[[str], None] | None = None,
         on_tool_call: Callable[[str, dict], None] | None = None,
+        on_approval: Callable[[str, dict], Awaitable[bool]] | None = None,
     ) -> str:
         context = await build_context()
         tool_schemas = self.tools.list_schemas()
+
+        memories = await self.memory.search(user_input, limit=5)
+        memory_block = ""
+        if memories:
+            lines = []
+            for m in memories:
+                lines.append(m.get("content", ""))
+            memory_block = "\nRelevant memories from previous sessions:\n" + "\n---\n".join(lines)
 
         tool_names = ", ".join(self.tools.list_names())
         system_prompt = f"""You are Aether, a local-first AI desktop agent.
 
 Available tools: {tool_names}
 
+Current permission mode: {settings.permission_mode}
+- read-only: you may only read information (screenshots, clipboard, files in sandbox)
+- sandboxed: file I/O is restricted to sandboxed directories (Desktop, Documents)
+- supervised: actions require user approval
+- autonomous: all actions permitted
+
 Current context: {context}
+{memory_block}
 
 You can use tools by calling them via function calling. If no tool is needed, just respond naturally to the user. Only use a tool when the user's request requires a specific action like file operations, browser control, mouse/keyboard input, screenshots, or shell commands."""
 
-        self.messages = [{"role": "system", "content": system_prompt}]
+        if self.messages and self.messages[0]["role"] == "system":
+            self.messages[0] = {"role": "system", "content": system_prompt}
+        else:
+            self.messages.insert(0, {"role": "system", "content": system_prompt})
+
         self.messages.append({"role": "user", "content": user_input})
 
         for step in range(settings.max_tool_calls):
@@ -77,6 +97,16 @@ You can use tools by calling them via function calling. If no tool is needed, ju
                 if spec is None:
                     result = f"Error: Unknown tool '{name}'"
                 else:
+                    if spec.requires_approval and on_approval:
+                        approved = await on_approval(name, args)
+                        if not approved:
+                            result = f"Tool '{name}' was rejected by user"
+                            self.messages.append({
+                                "role": "tool",
+                                "tool_call_id": tc[0].get("id", ""),
+                                "content": result,
+                            })
+                            continue
                     try:
                         result = await spec.handler(**args)
                     except Exception as e:

@@ -1,12 +1,13 @@
 from aether.core.tools import ToolLibrary, ToolSpec
+from aether.llm.client import LLMClient
 from aether.tools.screenshot import capture_screenshot, describe_screenshot, ocr_screenshot
 from aether.tools.system import file_read, file_write, clipboard_get, clipboard_set, shell_run
-from aether.tools.mouse import mouse_move, mouse_click, mouse_scroll, keyboard_type, keyboard_hotkey
+from aether.tools.mouse import mouse_move, mouse_click, mouse_scroll, keyboard_type, keyboard_hotkey, keyboard_press
 from aether.tools.browser import browser_launch, browser_navigate, browser_click, browser_type, browser_extract, browser_close
 from aether.tools.voice import transcribe, record_audio, speak
 
 
-def create_tool_library() -> ToolLibrary:
+def create_tool_library(llm: LLMClient | None = None) -> ToolLibrary:
     lib = ToolLibrary()
 
     lib.register(ToolSpec(
@@ -21,7 +22,7 @@ def create_tool_library() -> ToolLibrary:
         path = await capture_screenshot()
         if path.startswith("Screenshot failed"):
             return path
-        return await describe_screenshot(path)
+        return await describe_screenshot(llm, path)
 
     async def _ocr_screen():
         path = await capture_screenshot()
@@ -109,6 +110,18 @@ def create_tool_library() -> ToolLibrary:
             "required": ["keys"],
         },
         handler=keyboard_hotkey,
+        requires_approval=True,
+    ))
+
+    lib.register(ToolSpec(
+        name="keyboard_press",
+        description="Press and release a single keyboard key (e.g. Enter, Tab, Escape, ArrowLeft, a, space)",
+        parameters={
+            "type": "object",
+            "properties": {"key": {"type": "string", "description": "Key name to press"}},
+            "required": ["key"],
+        },
+        handler=keyboard_press,
         requires_approval=True,
     ))
 

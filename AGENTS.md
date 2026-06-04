@@ -1,67 +1,38 @@
-# Aether — Local-First AI Desktop Agent
+# Aether — Agent Guidance
 
-A privacy-focused AI assistant that runs entirely offline, with full PC control capabilities.
+## Project overview
+A privacy-focused local-first AI desktop agent with full PC control. Runs entirely offline via Ollama or LM Studio. Python 3.11+ with PyQt6 UI.
 
-## Quick Start
+## Key files
+- `src/aether/core/agent.py` — ReAct loop: goal → tool → observe → loop/finish. Keeps `self.messages` across `run()` calls for conversation continuity.
+- `src/aether/llm/client.py` — `LLMClient` ABC + `OllamaClient` + `LmStudioClient` + `create_llm_client()` factory. Auto-detects models via `/api/tags` (Ollama) or `/v1/models` (LM Studio).
+- `src/aether/config.py` — Pydantic settings; `text_model=""` triggers auto-detect. Controlled via `AETHER_*` env vars or `.env`.
+- `src/aether/ui/window.py` — PyQt6 chat window with persistent async event loop (single daemon thread), approval dialogs, interrupt (Esc/button), real-time thinking display.
+- `src/aether/tools/factory.py` — Registers all 23 tools; `create_tool_library(llm)` receives the LLM client for vision-dependent tools.
+- `src/aether/tools/screenshot.py` — `describe_screenshot(llm, path)` reuses the existing LLM client instead of creating a new one.
+- `src/aether/tools/system.py` — `shell_run` checks `settings.blocked_commands` before executing. File tools respect `settings.sandbox_dirs`.
+- `src/aether/memory/store.py` — SQLite + ChromaDB; `search()` is called from agent to inject relevant memories into system prompt.
 
+## What the agent does well
+- Adding new tools (register in `factory.py`, implement handler in correct `tools/*.py`)
+- Wiring UI signals (chat window ↔ agent callbacks via `pyqtSignal`)
+- Fixing backend-specific LLM quirks (argument format conversion, reasoning_content passthrough, auto model detection)
+- Adding config fields in `config.py` (supports env vars with `AETHER_*` prefix)
+- Permission enforcement (tiers: read-only → sandboxed → supervised → autonomous, checked in tool handlers)
+
+## Backend-specific notes
+- **LM Studio**: OpenAI-compatible API at `/v1/chat/completions`. Arguments must be JSON strings in tool_calls. `max_tokens` sent in body. Model auto-detected via `/v1/models`.
+- **Ollama**: Native API at `/api/chat`. `num_ctx` set via `options`. Vision models filtered out during auto-detect (families with "clip"). Tool call IDs auto-generated.
+- Test both backends when making LLM-related changes.
+
+## Testing
 ```bash
-./run.sh           # Auto-detect backend (Ollama vs LM Studio)
-./run.sh ollama    # Force Ollama
-./run.sh lm-studio # Force LM Studio
+./run.sh          # auto-detect backend
+python -m aether  # or run directly
 ```
 
-Requires: Ollama or LM Studio running with at least one model loaded.
-
-## Backend Selection
-
-- **Ollama** (default): `http://localhost:11434` — native Ollama API
-- **LM Studio**: `http://localhost:1234` — OpenAI-compatible API
-- Auto-detected at startup if one is running; otherwise defaults to Ollama
-- Override with `AETHER_LLM_BACKEND=lm_studio` env var or `./run.sh lm-studio`
-
-## Architecture
-
+When adding new dependencies, install in the venv:
+```bash
+source .venv/bin/activate
+pip install <package>
 ```
-src/aether/
-├── main.py           # Entry point — launches PyQt6 UI + system tray
-├── config.py         # Pydantic settings (llm_backend, ollama_host, lm_studio_host, etc.)
-├── core/
-│   ├── agent.py      # ReAct loop: goal → tools → observe → loop/finish
-│   ├── tools.py      # ToolSpec/ToolLibrary registry
-│   └── context.py    # System context (active window, clipboard, OS info)
-├── llm/
-│   └── client.py     # LLMClient ABC + OllamaClient + LmStudioClient + factory
-├── memory/
-│   └── store.py      # SQLite + ChromaDB (long-term/semantic recall)
-├── tools/
-│   ├── factory.py    # All 22 tool registrations
-│   ├── screenshot.py # Screen capture (import + mss fallback), vision, OCR
-│   ├── system.py     # File I/O, clipboard, shell (sandboxed)
-│   ├── mouse.py      # Mouse/keyboard via ydotool/wtype + pyautogui fallback
-│   ├── browser.py    # Playwright browser automation
-│   └── voice.py      # STT (faster-whisper) + TTS (piper)
-└── ui/
-    ├── window.py     # Floating chat overlay, voice button, system tray
-    └── overlay.py    # Visual highlight overlay for click targets
-```
-
-## Features
-
-- 22 tools: screenshot, vision, OCR, mouse, keyboard, file, clipboard, shell, browser, voice
-- ReAct agent loop with native function calling (Ollama + OpenAI-compatible)
-- 4 permission tiers: read-only, sandboxed, supervised, autonomous
-- Persistent conversation memory (SQLite + ChromaDB)
-- Visual highlight overlay for click targets
-- Voice recording + TTS (optional deps)
-- System tray icon with mode switching
-- Wayland support (ydotool/wtype/evdev + pyautogui fallback)
-
-## Models
-
-Configure in `src/aether/config.py` or via env vars:
-- Text: `qwen2.5:7b` (Ollama) or any model loaded in LM Studio
-- Vision: `llava:7b` or `qwen2-vl`
-- STT: `base` (faster-whisper, optional)
-- TTS: `piper` (piper-tts, optional)
-
-**Note:** When using LM Studio, `text_model` should match the model name loaded in LM Studio (e.g., `qwen2.5-7b-instruct`).

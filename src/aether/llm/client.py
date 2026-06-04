@@ -168,6 +168,7 @@ class LmStudioClient(LLMClient):
             "model": self.text_model,
             "messages": lm_messages,
             "stream": False,
+            "max_tokens": settings.max_tokens,
         }
         if tools:
             body["tools"] = tools

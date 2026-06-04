@@ -2,7 +2,7 @@ import subprocess
 from pathlib import Path
 from PIL import Image
 from aether.config import settings
-from aether.llm.client import create_llm_client
+from aether.llm.client import LLMClient, create_llm_client
 
 
 async def capture_screenshot(path: str | None = None) -> str:
@@ -26,11 +26,10 @@ async def capture_screenshot(path: str | None = None) -> str:
             return path
     except Exception:
         pass
-    return "Screenshot failed: no method available"
+    return "Screenshot failed: neither ImageMagick 'import' nor mss library is available. Install ImageMagick: sudo apt install imagemagick, or mss: pip install mss"
 
 
-async def describe_screenshot(path: str) -> str:
-    llm = create_llm_client()
+async def describe_screenshot(llm: "LLMClient", path: str) -> str:
     desc = await llm.vision(
         [{"role": "user", "content": "Describe what you see on this screen in detail. List all visible UI elements, windows, and their approximate locations."}],
         path,

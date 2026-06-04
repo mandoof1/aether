@@ -1,4 +1,5 @@
 import asyncio
+import concurrent.futures
 import threading
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -40,6 +41,7 @@ class ChatWindow(QMainWindow):
     _agent_thought = pyqtSignal(str)
     _agent_reasoning = pyqtSignal(str)
     _agent_tool_call = pyqtSignal(str, object)
+    _approval_requested = pyqtSignal(object, str, object)
 
     def __init__(self, agent: Agent, llm: LLMClient):
         super().__init__()
@@ -56,6 +58,7 @@ class ChatWindow(QMainWindow):
         self._agent_thought.connect(self._show_thought)
         self._agent_reasoning.connect(self._show_reasoning)
         self._agent_tool_call.connect(self._show_tool_call)
+        self._approval_requested.connect(self._handle_approval)
 
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(target=self._run_loop, daemon=True)
@@ -299,6 +302,13 @@ class ChatWindow(QMainWindow):
         def _on_tool_call(name: str, args: dict):
             self._agent_tool_call.emit(name, args)
 
+        async def _on_approval(name: str, args: dict) -> bool:
+            future = concurrent.futures.Future()
+            self._approval_requested.emit(future, name, args)
+            while not future.done():
+                await asyncio.sleep(0.05)
+            return future.result()
+
         async def _run():
             try:
                 result = await self.agent.run(
@@ -306,6 +316,7 @@ class ChatWindow(QMainWindow):
                     on_thought=_on_thought,
                     on_reasoning=_on_reasoning,
                     on_tool_call=_on_tool_call,
+                    on_approval=_on_approval,
                 )
                 self._agent_done.emit(result)
             except Exception as e:
@@ -335,6 +346,11 @@ class ChatWindow(QMainWindow):
             f'🔧 <b>{name}</b>({args_str})</div>'
         )
         self.chat_area.moveCursor(QTextCursor.MoveOperation.End)
+
+    def _handle_approval(self, future: concurrent.futures.Future, name: str, args: dict):
+        dialog = ApprovalDialog(name, args, self)
+        result = dialog.exec()
+        future.set_result(result == QDialog.DialogCode.Accepted)
 
     def _on_response(self, response: str):
         self._agent_running = False
