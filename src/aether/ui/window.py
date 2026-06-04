@@ -1,6 +1,7 @@
 import asyncio
 import concurrent.futures
 import threading
+from pathlib import Path
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QTextEdit, QLineEdit, QPushButton, QLabel, QSystemTrayIcon, QMenu,
@@ -42,6 +43,9 @@ class ChatWindow(QMainWindow):
     _agent_reasoning = pyqtSignal(str)
     _agent_tool_call = pyqtSignal(str, object)
     _approval_requested = pyqtSignal(object, str, object)
+    _voice_status = pyqtSignal(str)
+    _voice_partial = pyqtSignal(str)
+    _voice_completed = pyqtSignal(str)
 
     def __init__(self, agent: Agent, llm: LLMClient):
         super().__init__()
@@ -52,6 +56,14 @@ class ChatWindow(QMainWindow):
         self.resize(600, 550)
 
         self._agent_running = False
+        self._recording = False
+        self._partial_texts: list[str] = []
+        self._freaky_mode = False
+        self._saved_mode = ""
+
+        self._silence_timer = QTimer()
+        self._silence_timer.setSingleShot(True)
+        self._silence_timer.timeout.connect(self._on_silence_timeout)
 
         self._agent_done.connect(self._on_response)
         self._agent_error.connect(self._on_error)
@@ -59,6 +71,9 @@ class ChatWindow(QMainWindow):
         self._agent_reasoning.connect(self._show_reasoning)
         self._agent_tool_call.connect(self._show_tool_call)
         self._approval_requested.connect(self._handle_approval)
+        self._voice_status.connect(self._on_voice_status)
+        self._voice_partial.connect(self._on_voice_partial)
+        self._voice_completed.connect(self._on_voice_completed)
 
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(target=self._run_loop, daemon=True)
@@ -250,42 +265,115 @@ class ChatWindow(QMainWindow):
         self.set_ui_enabled(True)
 
     def record_voice(self):
-        self.voice_btn.setEnabled(False)
-        self.voice_btn.setText("🔴")
-        self.status_label.setText("Recording... (5s)")
-        QTimer.singleShot(100, self._do_record)
+        if self._recording:
+            self._stop_recording()
+        else:
+            self._start_recording()
 
-    def _do_record(self):
-        async def _record_and_transcribe():
-            path = await record_audio(5)
-            if not path.endswith(".wav"):
-                return path
-            self.status_label.setText("Transcribing...")
-            text = await transcribe(path)
-            return text
+    def _start_recording(self):
+        self._recording = True
+        self._partial_texts = []
+        self.voice_btn.setText("⏹")
+        self.voice_btn.setToolTip("Stop recording")
+        self._voice_status.emit("Recording...")
+        self._silence_timer.stop()
+        self._record_next_chunk()
 
-        def _done(future):
-            try:
-                text = future.result()
-                if text and not text.startswith("STT failed") and not text.startswith("faster-whisper"):
-                    self.input_field.setText(text)
-                    self.status_label.setText("Voice captured")
-                else:
-                    self.status_label.setText(f"Voice: {text}")
-            except Exception as e:
-                self.status_label.setText(f"Voice failed: {e}")
-            self.voice_btn.setEnabled(True)
-            self.voice_btn.setText("🎤")
+    def _record_next_chunk(self):
+        if not self._recording:
+            return
+        idx = len(self._partial_texts)
+        chunk_path = str(Path(settings.data_dir) / "audio" / f"chunk_{idx}.wav")
 
-        future = asyncio.run_coroutine_threadsafe(
-            _record_and_transcribe(), self._loop
-        )
-        future.add_done_callback(lambda f: QTimer.singleShot(0, lambda: _done(f)))
+        async def _chunk():
+            path = await record_audio(3, chunk_path)
+            if path.endswith(".wav"):
+                text = await transcribe(path)
+                return text
+            return ""
 
-    def send_message(self):
-        text = self.input_field.text().strip()
+        future = asyncio.run_coroutine_threadsafe(_chunk(), self._loop)
+        future.add_done_callback(self._on_chunk_done)
+
+    def _on_chunk_done(self, f: concurrent.futures.Future):
+        try:
+            text = f.result()
+            if text and not text.startswith("STT failed") and not text.startswith("faster-whisper"):
+                self._partial_texts.append(text)
+            else:
+                self._partial_texts.append("")
+            full = " ".join(self._partial_texts)
+            self._voice_partial.emit(full)
+        except Exception:
+            self._voice_partial.emit(" ".join(self._partial_texts) if self._partial_texts else "")
+        if self._recording:
+            self._record_next_chunk()
+
+    def _stop_recording(self):
+        self._recording = False
+        self._silence_timer.stop()
+        full = " ".join(self._partial_texts)
+        self._voice_completed.emit(full if full else "")
+
+    def _on_silence_timeout(self):
+        if not self._recording:
+            return
+        self._recording = False
+        full = " ".join(self._partial_texts).strip()
+        if full:
+            self.send_message(full)
+        self.voice_btn.setText("🎤")
+        self.voice_btn.setToolTip("Record voice input")
+        self.status_label.setText("Voice captured" if full else "No speech detected")
+
+    def _on_voice_status(self, msg: str):
+        self.status_label.setText(msg)
+
+    def _on_voice_partial(self, text: str):
+        self.input_field.setText(text)
+        n = len(self._partial_texts)
+        self._voice_status.emit(f"Recording... {n}s captured")
+        if text.strip():
+            self._silence_timer.start(2500)
+
+    def _on_voice_completed(self, text: str):
+        self.voice_btn.setText("🎤")
+        self.voice_btn.setToolTip("Record voice input")
+        if text:
+            self.send_message(text)
+        else:
+            self.status_label.setText("No speech detected")
+
+    def send_message(self, text: str = ""):
+        if not text:
+            text = self.input_field.text().strip()
         if not text:
             return
+
+        saved_mode = settings.permission_mode
+
+        freaky_oneshot = False
+        for prefix in ("/freaky", "/yolo"):
+            if text.lower().startswith(prefix):
+                text = text[len(prefix):].strip()
+                if not text:
+                    self._freaky_mode = not self._freaky_mode
+                    if self._freaky_mode:
+                        self._saved_mode = saved_mode
+                        settings.permission_mode = "autonomous"
+                        self.append_chat("System", "🔞 Freaky mode ON — all restrictions bypassed", "#ff1744")
+                    else:
+                        settings.permission_mode = self._saved_mode if self._saved_mode else saved_mode
+                        self._saved_mode = ""
+                        self.append_chat("System", "Freaky mode OFF — restrictions restored", "#888")
+                    return
+                freaky_oneshot = True
+                break
+
+        freaky = self._freaky_mode or freaky_oneshot
+        if freaky_oneshot:
+            self.append_chat("System", "🔞 Freaky mode — all restrictions bypassed", "#ff1744")
+
         self.input_field.clear()
         self.append_chat("You", text, "#4fc3f7")
         self.set_ui_enabled(False)
@@ -309,6 +397,9 @@ class ChatWindow(QMainWindow):
                 await asyncio.sleep(0.05)
             return future.result()
 
+        if freaky:
+            settings.permission_mode = "autonomous"
+
         async def _run():
             try:
                 result = await self.agent.run(
@@ -316,10 +407,14 @@ class ChatWindow(QMainWindow):
                     on_thought=_on_thought,
                     on_reasoning=_on_reasoning,
                     on_tool_call=_on_tool_call,
-                    on_approval=_on_approval,
+                    on_approval=None if freaky else _on_approval,
                 )
+                if freaky_oneshot:
+                    settings.permission_mode = saved_mode
                 self._agent_done.emit(result)
             except Exception as e:
+                if freaky_oneshot:
+                    settings.permission_mode = saved_mode
                 self._agent_error.emit(str(e))
 
         asyncio.run_coroutine_threadsafe(_run(), self._loop)

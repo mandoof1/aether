@@ -4,16 +4,21 @@ A privacy-focused AI assistant that runs entirely offline on your own machine, w
 
 ## Features
 
-- **22 tools**: screenshot, computer vision, OCR, mouse control, keyboard input, file I/O, clipboard, shell commands, browser automation, voice recording, text-to-speech
+- **23 tools**: screenshot, computer vision, OCR, mouse control, keyboard input (hotkeys + single keys), file I/O, clipboard, shell commands, browser automation, voice recording, text-to-speech
 - **ReAct agent loop** with native function calling (OpenAI-compatible format)
 - **Dual LLM backend**: works with both [Ollama](https://ollama.ai) and [LM Studio](https://lmstudio.ai)
 - **Auto-detects models** — no manual model name configuration needed
 - **4 permission tiers**: read-only → sandboxed → supervised → autonomous
-- **Persistent memory**: SQLite conversation history + ChromaDB semantic search
+- **Approval dialogs**: tools with `requires_approval` flag prompt the user before executing
+- **`/freaky` command**: bypass all restrictions and approval dialogs for one message or persistent mode
+- **Conversation continuity**: agent remembers context across messages in a session
+- **Persistent memory**: SQLite conversation history + ChromaDB semantic search, injected into system prompt
+- **Real-time streaming voice**: toggle recording, live transcription updates as you speak, auto-sends on silence
 - **Real-time thinking display**: shows the model's reasoning, thoughts, and tool calls as they happen
 - **Interrupt support**: press Escape or click the stop button to cancel any operation
+- **Blocked commands**: dangerous shell commands (rm -rf /, fork bombs, etc.) blocked by default
 - **Visual highlight overlay**: translucent highlight box for click targets
-- **Voice recording + TTS**: optional speech-to-text (faster-whisper) and text-to-speech (piper/speech-dispatcher)
+- **Voice recording + TTS**: optional speech-to-text (faster-whisper) and text-to-text-to-speech (piper/speech-dispatcher)
 - **System tray integration**: permission mode switching, show/hide, quit
 - **Wayland support**: uses ydotool/wtype/evdev with pyautogui fallback
 
@@ -51,7 +56,8 @@ Override via environment: `AETHER_LLM_BACKEND=lm_studio ./run.sh`
 ```
 src/aether/
 ├── main.py           # Entry point — launches PyQt6 UI + system tray
-├── config.py         # Pydantic settings
+├── config.py         # Pydantic settings (blocked_commands, max_tokens)
+├── AGENTS.md         # Agent guidance for AI coding assistants
 ├── core/
 │   ├── agent.py      # ReAct loop with cancel + real-time callbacks
 │   ├── tools.py      # ToolSpec / ToolLibrary registry
@@ -61,7 +67,7 @@ src/aether/
 ├── memory/
 │   └── store.py      # SQLite + ChromaDB persistent memory
 ├── tools/
-│   ├── factory.py    # All 22 tool registrations
+│   ├── factory.py    # All 23 tool registrations
 │   ├── screenshot.py # Screen capture, OCR, vision
 │   ├── system.py     # File I/O, clipboard, shell
 │   ├── mouse.py      # Mouse/keyboard automation
@@ -84,6 +90,7 @@ src/aether/
 | `mouse_scroll` | sandboxed | Scroll wheel |
 | `keyboard_type` | sandboxed | Type text |
 | `keyboard_hotkey` | sandboxed | Press key combination |
+| `keyboard_press` | sandboxed | Press individual key (Enter, Tab, Escape, arrows) |
 | `file_read` | sandboxed | Read files within sandbox directories |
 | `file_write` | sandboxed | Write files within sandbox directories |
 | `clipboard_get` | read-only | Read clipboard |
@@ -111,6 +118,8 @@ Settings are managed via environment variables with the `AETHER_` prefix or a `.
 | `AETHER_TEXT_MODEL` | auto | Model name (auto-detected if empty) |
 | `AETHER_VISION_MODEL` | `llava:7b` | Vision model for describe_screen |
 | `AETHER_PERMISSION_MODE` | `sandboxed` | `read-only`, `sandboxed`, `supervised`, `autonomous` |
+| `AETHER_MAX_TOKENS` | `4096` | Max tokens per LLM response |
+| `AETHER_CONTEXT_WINDOW` | `8192` | Context window size (Ollama: num_ctx, LM Studio) |
 | `AETHER_DATA_DIR` | `~/.aether` | Data storage directory |
 
 ## Permission Modes
@@ -118,18 +127,36 @@ Settings are managed via environment variables with the `AETHER_` prefix or a `.
 | Mode | Description |
 |---|---|
 | **read-only** | Screenshots, clipboard, OCR only. No file/mouse/shell/browser access |
-| **sandboxed** | File access limited to `~/Desktop` and `~/Documents`. Shell/browser/mouse require approval |
-| **supervised** | All actions require user approval dialog |
-| **autonomous** | Full control — no approval prompts |
+| **sandboxed** | File access limited to `~/Desktop` and `~/Documents`. Shell/browser/mouse/keyboard require approval |
+| **supervised** | All tools with `requires_approval` show a dialog before executing |
+| **autonomous** | Full control — no approval prompts, no sandbox restrictions |
 
 Switch modes via the system tray menu or the mode label in the status bar.
 
+The permission mode and sandbox restrictions are included in the agent's system prompt so the model knows what it's allowed to do. Dangerous shell commands (e.g. `rm -rf /`, `mkfs`, fork bombs) are blocked regardless of mode via `settings.blocked_commands`.
+
 ## Voice (Optional)
 
-- **STT**: `pip install faster-whisper` for speech-to-text
+- **STT**: `pip install faster-whisper` for speech-to-text (model pre-loaded at startup)
+- **Real-time streaming**: click 🎤 to start recording, speak, then:
+  - Click ⏹ to stop and send, OR
+  - Pause speaking for 2.5s and the message auto-sends
 - **TTS**: `pip install piper-tts` for text-to-speech, or install `speech-dispatcher` (system package)
 
 Tools gracefully report "not installed" when optional dependencies are missing — no crashes.
+
+## Freaky Mode
+
+Type `/freaky` (or `/yolo`) to toggle unrestricted mode — bypasses all approval dialogs
+and permission checks. Type it again to restore restrictions.
+
+Use `/freaky <message>` for a one-shot unrestricted command.
+
+| Command | Effect |
+|---|---|
+| `/freaky` | Toggle persistent unrestricted mode ON/OFF |
+| `/freaky open chrome` | Run one command without restrictions, then restore |
+| `/yolo` | Same as `/freaky` |
 
 ## License
 

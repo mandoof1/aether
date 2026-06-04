@@ -11,6 +11,7 @@ from aether.llm.client import create_llm_client
 from aether.core.agent import Agent
 from aether.memory.store import MemoryStore
 from aether.tools.factory import create_tool_library
+from aether.tools.voice import _get_whisper
 from aether.ui.window import ChatWindow
 from aether.ui.overlay import HighlightOverlay
 
@@ -71,7 +72,25 @@ def main():
             log.error("LLM check failed: %s", e)
             window.update_llm_status(False)
 
+    def preload_stt():
+        async def _load():
+            try:
+                log.info("Loading STT model...")
+                from aether.tools.voice import _get_whisper
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(None, _get_whisper)
+                log.info("STT model loaded")
+                window._voice_status.emit("STT ready")
+            except Exception as e:
+                log.warning("STT model preload failed: %s", e)
+        try:
+            loop = window._loop
+            asyncio.run_coroutine_threadsafe(_load(), loop)
+        except Exception:
+            pass
+
     QTimer.singleShot(500, poll_llm)
+    QTimer.singleShot(2000, preload_stt)
     log.info("Aether started with %s backend", settings.llm_backend)
 
     sys.exit(app.exec())
